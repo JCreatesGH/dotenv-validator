@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "envcheck-cli"
+version = "0.1.0"
+description = "Validate .env files against a typed schema, in CI or pre-commit."
+authors = [{ name = "Joshua John", email = "josh202@gmail.com" }]
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+keywords = ["dotenv", "env", "validation", "ci", "configuration"]
+
+[project.scripts]
+envcheck = "envcheck.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
