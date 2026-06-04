@@ -1,6 +1,6 @@
 # envcheck (dotenv-validator)
 
-[![CI](https://github.com/josh/dotenv-validator/actions/workflows/ci.yml/badge.svg)](https://github.com/josh/dotenv-validator/actions)
+[![CI](https://github.com/JCreatesGH/dotenv-validator/actions/workflows/ci.yml/badge.svg)](https://github.com/JCreatesGH/dotenv-validator/actions)
 [![PyPI](https://img.shields.io/badge/pypi-envcheck--cli-blue)](https://pypi.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
