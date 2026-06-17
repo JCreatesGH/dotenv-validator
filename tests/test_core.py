@@ -39,6 +39,40 @@ def test_choices():
     assert validate({"ENV": "qa"}, schema)
 
 
+def test_choices_comma_separated():
+    # Previously broken: the spec comma-split truncated `choices=[dev,prod]` to just "dev".
+    schema = parse_schema("ENV: string, choices=[dev, staging, prod]")
+    assert schema.rules["ENV"].choices == ["dev", "staging", "prod"]
+    assert validate({"ENV": "staging"}, schema) == []
+    assert validate({"ENV": "qa"}, schema)
+
+
+def test_inline_comment_stripped_for_unquoted():
+    env = parse_env("PORT=8080 # main port\nURL=http://x/y#frag\n")
+    assert env["PORT"] == "8080"            # inline comment removed
+    assert env["URL"] == "http://x/y#frag"  # '#' without leading space is kept
+
+
+def test_min_max_numeric_bounds():
+    schema = parse_schema("WORKERS: int, min=1, max=64")
+    assert validate({"WORKERS": "8"}, schema) == []
+    assert any(">=" in e for e in validate({"WORKERS": "0"}, schema))
+    assert any("<=" in e for e in validate({"WORKERS": "100"}, schema))
+
+
+def test_pattern_constraint():
+    schema = parse_schema("SLUG: string, pattern=[a-z][a-z0-9-]*")
+    assert validate({"SLUG": "my-app"}, schema) == []
+    assert validate({"SLUG": "Bad_Slug"}, schema)
+
+
+def test_pattern_with_braces_not_split():
+    # `{2,4}` contains a comma but must stay inside one token.
+    schema = parse_schema("CODE: string, pattern=[A-Z]{2,4}")
+    assert validate({"CODE": "ABC"}, schema) == []
+    assert validate({"CODE": "A"}, schema)
+
+
 def test_strict_mode_flags_extras():
     schema = parse_schema("A: string")
     errors = validate({"A": "x", "EXTRA": "y"}, schema, strict=True)

@@ -12,6 +12,9 @@ requires-python = ">=3.8"
 license = { text = "MIT" }
 keywords = ["dotenv", "env", "validation", "ci", "configuration"]
 
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
 [project.scripts]
 envcheck = "envcheck.cli:main"
 

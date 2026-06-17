@@ -21,9 +21,10 @@ Create a `.env.schema`:
 ```
 DATABASE_URL: url
 PORT: port
-SECRET_KEY: string
+SECRET_KEY: string, pattern=.{32,}
 DEBUG: bool, optional, default=false
-LOG_LEVEL: string, choices=[debug|info|warn|error]
+LOG_LEVEL: string, choices=[debug, info, warn, error]
+WORKERS: int, optional, default=4, min=1, max=64
 ADMIN_EMAIL: email
 ```
 
@@ -45,7 +46,17 @@ Exit code is `0` on success and `1` on validation failure, so it drops straight 
 
 `string` · `int` · `float` · `bool` · `port` · `url` · `email`
 
-Modifiers: `required` (default), `optional`, `default=<value>`, `choices=[a|b|c]`.
+Modifiers:
+
+| Modifier | Applies to | Example |
+|----------|-----------|---------|
+| `required` (default) / `optional` | any | `LOG_LEVEL: string, optional` |
+| `default=<value>` | any (implies optional) | `DEBUG: bool, default=false` |
+| `choices=[…]` | any — comma, pipe, or space separated | `ENV: string, choices=[dev, prod]` |
+| `min=` / `max=` | `int` `float` `port` | `WORKERS: int, min=1, max=64` |
+| `pattern=<regex>` | `string` (full match) | `SLUG: string, pattern=[a-z][a-z0-9-]*` |
+
+`.env` parsing honors `export`, quotes, full-line `#` comments, and inline ` # comments` on unquoted values.
 
 ## Use as a library
 
@@ -60,7 +71,7 @@ assert not errors
 ## Development
 
 ```bash
-python -m pytest -q   # 9 tests
+pip install -e .[dev] && python -m pytest -q   # 14 tests
 ```
 
 ## License

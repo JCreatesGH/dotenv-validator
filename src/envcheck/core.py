@@ -18,6 +18,9 @@ class Rule:
     required: bool = True
     default: Optional[str] = None
     choices: Optional[List[str]] = None
+    pattern: Optional[str] = None
+    min: Optional[float] = None
+    max: Optional[float] = None
 
 
 @dataclass
@@ -50,15 +53,47 @@ def parse_env(text: str) -> Dict[str, str]:
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
+        else:
+            # Strip an inline comment (whitespace + '#') from unquoted values, so
+            # `PORT=8080 # main` parses to "8080". A '#' without leading space is kept.
+            m = re.search(r"\s#", value)
+            if m:
+                value = value[: m.start()].rstrip()
         out[key] = value
     return out
 
 
+def _split_spec(spec: str) -> List[str]:
+    """Split a schema spec on top-level commas, ignoring commas inside ()/[]/{}.
+
+    This keeps `choices=[dev,prod]` and `pattern=\\d{2,4}` as single tokens.
+    """
+    toks: List[str] = []
+    buf: List[str] = []
+    depth = 0
+    for ch in spec:
+        if ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            toks.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    toks.append("".join(buf))
+    return [t.strip() for t in toks if t.strip()]
+
+
 def parse_schema(text: str) -> Schema:
-    """Schema lines: `NAME: type, required` etc. e.g.
+    """Schema lines: `NAME: type, modifiers`. e.g.
         PORT: port
         DEBUG: bool, optional, default=false
-        ENV: string, choices=[dev,prod]
+        ENV: string, choices=[dev, staging, prod]   # comma, pipe, or space separated
+        WORKERS: int, min=1, max=64
+        SLUG: string, pattern=[a-z][a-z0-9-]*
     """
     rules: Dict[str, Rule] = {}
     for raw in text.splitlines():
@@ -68,7 +103,7 @@ def parse_schema(text: str) -> Schema:
         name, _, spec = line.partition(":")
         name = name.strip()
         rule = Rule(name=name)
-        for tok in (t.strip() for t in spec.split(",") if t.strip()):
+        for tok in _split_spec(spec):
             low = tok.lower()
             if low in _TYPES:
                 rule.type = low
@@ -81,8 +116,19 @@ def parse_schema(text: str) -> Schema:
                 rule.required = False
             elif low.startswith("choices="):
                 inner = tok.split("=", 1)[1].strip().strip("[]")
-                rule.choices = [c.strip() for c in inner.split("|") if c.strip()] or \
-                               [c.strip() for c in inner.split(" ") if c.strip()]
+                rule.choices = [c for c in re.split(r"[,\|\s]+", inner) if c]
+            elif low.startswith("pattern="):
+                rule.pattern = tok.split("=", 1)[1].strip()
+            elif low.startswith("min="):
+                try:
+                    rule.min = float(tok.split("=", 1)[1])
+                except ValueError:
+                    pass
+            elif low.startswith("max="):
+                try:
+                    rule.max = float(tok.split("=", 1)[1])
+                except ValueError:
+                    pass
         rules[name] = rule
     return Schema(rules)
 
@@ -125,6 +171,18 @@ def validate(env: Dict[str, str], schema: Schema, strict: bool = False) -> List[
             errors.append(f"{name}: {type_err} (got '{value}')")
         if rule.choices and value not in rule.choices:
             errors.append(f"{name}: must be one of {rule.choices} (got '{value}')")
+        if not type_err and rule.type in ("int", "float", "port"):
+            num = float(value)
+            if rule.min is not None and num < rule.min:
+                errors.append(f"{name}: must be >= {rule.min:g} (got '{value}')")
+            if rule.max is not None and num > rule.max:
+                errors.append(f"{name}: must be <= {rule.max:g} (got '{value}')")
+        if rule.pattern is not None:
+            try:
+                if re.fullmatch(rule.pattern, value) is None:
+                    errors.append(f"{name}: must match /{rule.pattern}/ (got '{value}')")
+            except re.error:
+                errors.append(f"{name}: invalid pattern in schema: /{rule.pattern}/")
     if strict:
         for key in env:
             if key not in schema.rules:
