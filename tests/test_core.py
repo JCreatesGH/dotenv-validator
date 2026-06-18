@@ -1,9 +1,25 @@
-from envcheck import parse_env, parse_schema, validate
+from envcheck import parse_env, parse_schema, validate, generate_template
 
 
 def test_parse_env_handles_quotes_export_comments():
     env = parse_env('# comment\nexport A="hello world"\nB=42\n\nC=\'x\'\nBAD line\n')
     assert env == {"A": "hello world", "B": "42", "C": "x"}
+
+
+def test_variable_interpolation():
+    env = parse_env("HOST=db.example.com\nURL=postgres://${HOST}:5432/app\nALT=$HOST\n")
+    assert env["URL"] == "postgres://db.example.com:5432/app"
+    assert env["ALT"] == "db.example.com"
+
+
+def test_interpolation_skips_single_quotes_and_escapes():
+    env = parse_env("HOST=h\nLIT='${HOST}'\nESC=\\${HOST}\n")
+    assert env["LIT"] == "${HOST}"      # single-quoted: literal
+    assert env["ESC"] == "${HOST}"      # backslash-escaped: literal
+
+
+def test_interpolation_leaves_unknown_refs_untouched():
+    assert parse_env("X=${NOPE}/end\n")["X"] == "${NOPE}/end"
 
 
 def test_required_missing():
@@ -77,3 +93,23 @@ def test_strict_mode_flags_extras():
     schema = parse_schema("A: string")
     errors = validate({"A": "x", "EXTRA": "y"}, schema, strict=True)
     assert errors == ["EXTRA: not defined in schema (strict mode)"]
+
+
+def test_generate_template_uses_defaults_choices_and_placeholders():
+    schema = parse_schema(
+        "PORT: port\nDEBUG: bool, optional, default=false\n"
+        "ENV: string, choices=[dev|prod]\nHOOK: url")
+    out = generate_template(schema)
+    assert "PORT=8080" in out                 # type placeholder
+    assert "DEBUG=false" in out                # default
+    assert "ENV=dev" in out                    # first choice
+    assert "HOOK=https://example.com" in out   # url placeholder
+    assert "# bool, optional, default=false" in out
+
+
+def test_generated_template_validates_against_its_schema():
+    schema = parse_schema(
+        "PORT: port\nDEBUG: bool, optional, default=false\n"
+        "ENV: string, choices=[dev|prod]\nHOOK: url\nADMIN: email")
+    env = parse_env(generate_template(schema))
+    assert validate(env, schema) == []        # the scaffold is itself valid

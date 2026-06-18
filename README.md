@@ -34,6 +34,16 @@ Run it:
 envcheck .env                 # validate ./.env against ./.env.schema
 envcheck .env -s prod.schema  # custom schema
 envcheck .env --strict        # also fail on undeclared variables
+envcheck .env --init          # scaffold a .env from the schema (won't clobber; --force to overwrite)
+```
+
+`--init` writes a ready-to-edit `.env` straight from the schema — each variable preceded by a comment describing its type and constraints, filled with its default (or an illustrative placeholder). It's the fastest way to answer "what does this project need configured?":
+
+```bash
+$ envcheck .env --init
+✓ wrote .env (6 variables from .env.schema)
+# →  # bool, optional, default=false
+#    DEBUG=false
 ```
 
 Exit code is `0` on success and `1` on validation failure, so it drops straight into CI:
@@ -56,22 +66,29 @@ Modifiers:
 | `min=` / `max=` | `int` `float` `port` | `WORKERS: int, min=1, max=64` |
 | `pattern=<regex>` | `string` (full match) | `SLUG: string, pattern=[a-z][a-z0-9-]*` |
 
-`.env` parsing honors `export`, quotes, full-line `#` comments, and inline ` # comments` on unquoted values.
+`.env` parsing honors `export`, quotes, full-line `#` comments, inline ` # comments` on unquoted values, and **`${VAR}` / `$VAR` interpolation** (single-quoted values stay literal, `\$` escapes, unknown refs are left untouched):
+
+```
+HOST=db.internal
+DATABASE_URL=postgres://${HOST}:5432/app   # → postgres://db.internal:5432/app
+```
 
 ## Use as a library
 
 ```python
-from envcheck import parse_env, parse_schema, validate
+from envcheck import parse_env, parse_schema, validate, generate_template
 
-errors = validate(parse_env(open(".env").read()),
-                  parse_schema(open(".env.schema").read()))
+schema = parse_schema(open(".env.schema").read())
+errors = validate(parse_env(open(".env").read()), schema)
 assert not errors
+
+open(".env", "w").write(generate_template(schema))   # scaffold a fresh .env
 ```
 
 ## Development
 
 ```bash
-pip install -e .[dev] && python -m pytest -q   # 14 tests
+pip install -e .[dev] && python -m pytest -q   # 21 tests
 ```
 
 ## License
