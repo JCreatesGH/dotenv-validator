@@ -1,4 +1,5 @@
-from envcheck import parse_env, parse_schema, validate, generate_template
+import pytest
+from envcheck import parse_env, parse_schema, validate, load, generate_template, ValidationError
 
 
 def test_parse_env_handles_quotes_export_comments():
@@ -113,3 +114,56 @@ def test_generated_template_validates_against_its_schema():
         "ENV: string, choices=[dev|prod]\nHOOK: url\nADMIN: email")
     env = parse_env(generate_template(schema))
     assert validate(env, schema) == []        # the scaffold is itself valid
+
+
+def test_template_round_trips_for_required_string_with_min():
+    # a required string (with a length floor) must scaffold to a value that validates
+    schema = parse_schema("NAME: string\nSECRET: string, min=32")
+    env = parse_env(generate_template(schema))
+    assert validate(env, schema) == []
+
+
+def test_new_types_json_ipv4_uuid_duration():
+    schema = parse_schema("CFG: json\nBIND: ipv4\nID: uuid\nTTL: duration")
+    ok = {"CFG": '{"a":1}', "BIND": "10.0.0.1", "ID": "12345678-1234-1234-1234-123456789abc", "TTL": "2h30m"}
+    assert validate(ok, schema) == []
+    bad = {"CFG": "{not json}", "BIND": "10.0.0.999", "ID": "nope", "TTL": "5 minutes"}
+    errors = validate(bad, schema)
+    assert len(errors) == 4
+    assert any("JSON" in e for e in errors) and any("IPv4" in e for e in errors)
+    assert any("UUID" in e for e in errors) and any("duration" in e for e in errors)
+
+
+def test_string_min_max_is_length():
+    schema = parse_schema("SECRET_KEY: string, min=32")
+    assert validate({"SECRET_KEY": "x" * 32}, schema) == []
+    assert any("at least 32 characters" in e for e in validate({"SECRET_KEY": "short"}, schema))
+    cap = parse_schema("CODE: string, max=4")
+    assert any("at most 4 characters" in e for e in validate({"CODE": "toolong"}, cap))
+
+
+def test_load_returns_typed_values_with_defaults():
+    schema = parse_schema(
+        "PORT: port\nDEBUG: bool, optional, default=false\n"
+        "RATE: float\nNAME: string\nCFG: json")
+    cfg = load({"PORT": "8080", "RATE": "2.5", "NAME": "api", "CFG": '{"k":[1,2]}'}, schema)
+    assert cfg["PORT"] == 8080 and isinstance(cfg["PORT"], int)
+    assert cfg["DEBUG"] is False                       # default applied + coerced
+    assert cfg["RATE"] == 2.5 and isinstance(cfg["RATE"], float)
+    assert cfg["NAME"] == "api"
+    assert cfg["CFG"] == {"k": [1, 2]}                 # JSON parsed
+
+
+def test_load_raises_on_invalid():
+    schema = parse_schema("PORT: port")
+    with pytest.raises(ValidationError):
+        load({"PORT": "not-a-port"}, schema)
+
+
+def test_load_only_returns_declared_keys():
+    schema = parse_schema("A: string")
+    cfg = load({"A": "x", "EXTRA": "y"}, schema)   # non-strict: extras are ignored
+    assert cfg == {"A": "x"}
+    # strict rejects undeclared keys entirely
+    with pytest.raises(ValidationError):
+        load({"A": "x", "EXTRA": "y"}, schema, strict=True)

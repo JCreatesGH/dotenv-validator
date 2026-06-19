@@ -1,12 +1,16 @@
 """Core parsing and validation logic (no I/O, fully unit-testable)."""
 from __future__ import annotations
+import json
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-_TYPES = {"string", "int", "float", "bool", "url", "email", "port"}
+_TYPES = {"string", "int", "float", "bool", "url", "email", "port",
+          "json", "ipv4", "uuid", "duration"}
 _URL_RE = re.compile(r"^https?://[^\s/$.?#].[^\s]*$", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+_DURATION_RE = re.compile(r"^(?:\d+(?:ms|[smhd]))+$")   # 30s, 5m, 2h30m, 500ms, 1d
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
 
@@ -182,6 +186,21 @@ def _check_type(value: str, type_: str) -> Optional[str]:
     elif type_ == "email":
         if not _EMAIL_RE.match(value):
             return "must be a valid email address"
+    elif type_ == "json":
+        try:
+            json.loads(value)
+        except (ValueError, TypeError):
+            return "must be valid JSON"
+    elif type_ == "ipv4":
+        parts = value.split(".")
+        if len(parts) != 4 or not all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
+            return "must be a valid IPv4 address"
+    elif type_ == "uuid":
+        if not _UUID_RE.match(value):
+            return "must be a valid UUID"
+    elif type_ == "duration":
+        if not _DURATION_RE.match(value):
+            return "must be a duration like 30s, 5m, or 2h30m"
     return None
 
 
@@ -205,6 +224,13 @@ def validate(env: Dict[str, str], schema: Schema, strict: bool = False) -> List[
                 errors.append(f"{name}: must be >= {rule.min:g} (got '{value}')")
             if rule.max is not None and num > rule.max:
                 errors.append(f"{name}: must be <= {rule.max:g} (got '{value}')")
+        # For strings, min/max constrain the length.
+        if rule.type == "string":
+            n = len(value)
+            if rule.min is not None and n < rule.min:
+                errors.append(f"{name}: must be at least {int(rule.min)} characters (got {n})")
+            if rule.max is not None and n > rule.max:
+                errors.append(f"{name}: must be at most {int(rule.max)} characters (got {n})")
         if rule.pattern is not None:
             try:
                 if re.fullmatch(rule.pattern, value) is None:
@@ -218,9 +244,40 @@ def validate(env: Dict[str, str], schema: Schema, strict: bool = False) -> List[
     return errors
 
 
+def _coerce(value: str, type_: str) -> Any:
+    """Convert a validated string to its Python type for `load()`."""
+    if type_ in ("int", "port"):
+        return int(value)
+    if type_ == "float":
+        return float(value)
+    if type_ == "bool":
+        return value.lower() in _BOOL_TRUE
+    if type_ == "json":
+        return json.loads(value)
+    return value   # string/url/email/ipv4/uuid/duration stay strings
+
+
+def load(env: Dict[str, str], schema: Schema, strict: bool = False) -> Dict[str, Any]:
+    """Validate, then return a dict of **typed** values (ints, floats, bools, parsed
+    JSON) with defaults applied. Raises `ValidationError` if anything is invalid —
+    so callers get config that's both checked and ready to use."""
+    errors = validate(env, schema, strict)
+    if errors:
+        raise ValidationError(errors)
+    out: Dict[str, Any] = {}
+    for name, rule in schema.rules.items():
+        raw = env.get(name, "")
+        if raw == "":
+            raw = rule.default
+        out[name] = None if raw is None else _coerce(raw, rule.type)
+    return out
+
+
 _PLACEHOLDERS = {
-    "string": "", "int": "0", "float": "0.0", "bool": "false",
+    "string": "changeme", "int": "0", "float": "0.0", "bool": "false",
     "url": "https://example.com", "email": "user@example.com", "port": "8080",
+    "json": "{}", "ipv4": "127.0.0.1", "duration": "30s",
+    "uuid": "00000000-0000-0000-0000-000000000000",
 }
 
 
@@ -250,6 +307,9 @@ def generate_template(schema: Schema, header: bool = True) -> str:
             value = rule.choices[0]
         else:
             value = _PLACEHOLDERS.get(rule.type, "")
+            # ensure a string placeholder satisfies a min-length constraint
+            if rule.type == "string" and rule.min is not None and len(value) < rule.min:
+                value = "x" * int(rule.min)
         lines.append(f"{name}={value}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"

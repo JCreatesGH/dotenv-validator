@@ -54,7 +54,7 @@ Exit code is `0` on success and `1` on validation failure, so it drops straight 
 
 ## Supported types
 
-`string` · `int` · `float` · `bool` · `port` · `url` · `email`
+`string` · `int` · `float` · `bool` · `port` · `url` · `email` · `json` · `ipv4` · `uuid` · `duration` (`30s`, `5m`, `2h30m`)
 
 Modifiers:
 
@@ -63,7 +63,7 @@ Modifiers:
 | `required` (default) / `optional` | any | `LOG_LEVEL: string, optional` |
 | `default=<value>` | any (implies optional) | `DEBUG: bool, default=false` |
 | `choices=[…]` | any — comma, pipe, or space separated | `ENV: string, choices=[dev, prod]` |
-| `min=` / `max=` | `int` `float` `port` | `WORKERS: int, min=1, max=64` |
+| `min=` / `max=` | `int` `float` `port` (value); `string` (length) | `WORKERS: int, min=1, max=64` · `SECRET_KEY: string, min=32` |
 | `pattern=<regex>` | `string` (full match) | `SLUG: string, pattern=[a-z][a-z0-9-]*` |
 
 `.env` parsing honors `export`, quotes, full-line `#` comments, inline ` # comments` on unquoted values, and **`${VAR}` / `$VAR` interpolation** (single-quoted values stay literal, `\$` escapes, unknown refs are left untouched):
@@ -76,19 +76,31 @@ DATABASE_URL=postgres://${HOST}:5432/app   # → postgres://db.internal:5432/app
 ## Use as a library
 
 ```python
-from envcheck import parse_env, parse_schema, validate, generate_template
+from envcheck import parse_env, parse_schema, validate, load, generate_template
 
 schema = parse_schema(open(".env.schema").read())
-errors = validate(parse_env(open(".env").read()), schema)
+env = parse_env(open(".env").read())
+
+errors = validate(env, schema)        # list of human-readable errors ([] == valid)
 assert not errors
+
+# …or go one better: validate AND get typed, ready-to-use config
+cfg = load(env, schema)               # raises ValidationError if anything is wrong
+cfg["PORT"]      # -> 8080   (int, not "8080")
+cfg["DEBUG"]     # -> False  (bool, default applied)
+cfg["FEATURES"]  # -> {...}  (json type, parsed)
 
 open(".env", "w").write(generate_template(schema))   # scaffold a fresh .env
 ```
 
+`load()` turns envcheck into a one-call config loader: ints/floats/ports become numbers, bools
+become real booleans, `json` values are parsed, and defaults are filled in — so the rest of your
+app never re-parses environment strings.
+
 ## Development
 
 ```bash
-pip install -e .[dev] && python -m pytest -q   # 21 tests
+pip install -e .[dev] && python -m pytest -q   # 27 tests
 ```
 
 ## License
